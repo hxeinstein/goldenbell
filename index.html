@@ -47,9 +47,16 @@
   var p = new URLSearchParams(location.search), cfg = null;
   var fb = p.get('fb') ? fromShort(p.get('fb')) : null;
   if(p.has('host')){
-    if(fb){ try{ localStorage.setItem(KEY, JSON.stringify(fb)); }catch(e){} }
     try{ cfg = JSON.parse(localStorage.getItem(KEY) || 'null'); }catch(e){ cfg = null; }
+    /* 주소의 fb 값으로 연결을 바꿀 때는 선생님에게 먼저 물어봐요(남이 보낸 링크로 몰래 바뀌지 않게) */
+    if(fb && (!cfg || window.GB_FB.toShort(cfg) !== window.GB_FB.toShort(fb))
+       && confirm('이 주소는 Firebase 연결을 "' + fb.projectId + '"(으)로 바꿔요.' + (cfg ? '\n지금 연결: ' + cfg.projectId : '') + '\n\n직접 받은 링크가 아니면 [취소]를 누르세요. 바꿀까요?')){
+      try{ localStorage.setItem(KEY, JSON.stringify(fb)); }catch(e){}
+      cfg = fb;
+    }
     if(cfg) window.GB_FB.source = 'saved';
+  } else if(p.has('demo')){
+    cfg = null; window.GB_FB.source = 'demo';   // 체험 모드 학생 링크: 같은 브라우저 탭끼리 연결
   } else if(fb){
     cfg = fb; window.GB_FB.source = 'link';
   } else {
@@ -404,48 +411,73 @@ body{font-synthesis:none;font-family:"Jua","Noto Sans CJK KR","Noto Sans KR",san
         <li><b>console.firebase.google.com</b>에 구글 계정으로 들어가 <b>프로젝트 만들기</b> (애널리틱스는 꺼도 돼요).</li>
         <li>왼쪽 메뉴 <b>빌드 → Authentication → 시작하기 → 로그인 방법 → '익명'</b>을 사용 설정.</li>
         <li><b>빌드 → Firestore Database → 데이터베이스 만들기</b> (위치: <b>asia-northeast3 (서울)</b>, <b>프로덕션 모드</b>).</li>
-        <li>Firestore의 <b>규칙</b> 탭 내용을 모두 지우고 아래 내용을 붙여 넣은 뒤 <b>게시</b>. <button class="btn" id="btnCopyRules" style="padding:2px 10px;font-size:.85rem">규칙 복사</button>
+        <li>Firestore의 <b>규칙</b> 탭 내용을 모두 지우고 아래 내용을 붙여 넣은 뒤 <b>게시</b>. <b style="color:#c0392b">(2026년 12월에 규칙이 바뀌었어요. 예전에 붙여 넣었다면 다시 붙여 넣어 주세요.)</b> <button class="btn" id="btnCopyRules" style="padding:2px 10px;font-size:.85rem">규칙 복사</button>
 <pre>rules_version = '2';
 service cloud.firestore {
   match /databases/{db}/documents {
     match /rooms/{code} {
-      function isHost() { return request.auth != null &amp;&amp;
-        get(/databases/$(db)/documents/rooms/$(code)).data.hostUid == request.auth.uid; }
-      function myPid() { return get(/databases/$(db)/documents/rooms/$(code)/sessions/$(request.auth.uid)).data.pid; }
+      function roomPath() { return /databases/$(db)/documents/rooms/$(code); }
+      function room() { return get(roomPath()).data; }
+      function isHost() { return request.auth != null &amp;&amp; room().hostUid == request.auth.uid; }
+      function sessPath() { return /databases/$(db)/documents/rooms/$(code)/sessions/$(request.auth.uid); }
+      function myPid() { return get(sessPath()).data.pid; }
+      function myPidAfter() { return getAfter(sessPath()).data.pid; }
       function taken(pid) { return /databases/$(db)/documents/rooms/$(code)/taken/$(pid); }
+      function d() { return request.resource.data; }
 
-      allow read: if request.auth != null;
-      allow create: if request.auth != null &amp;&amp; request.resource.data.hostUid == request.auth.uid;
+      allow get: if request.auth != null;
+      // 허락된 구글 계정만 방을 만들게 하려면 아래 줄 끝의 ; 앞에 이어 붙이세요:
+      //   &amp;&amp; request.auth.token.email in ['teacher@school.kr']
+      allow create: if request.auth != null &amp;&amp; d().hostUid == request.auth.uid;
       allow update, delete: if request.auth != null &amp;&amp; resource.data.hostUid == request.auth.uid;
 
       match /keys/{kid} {
         allow create: if request.auth != null
-          &amp;&amp; kid.split('_')[0] == request.resource.data.pid
-          &amp;&amp; (!exists(taken(request.resource.data.pid)) || get(taken(request.resource.data.pid)).data.reset == true);
+          &amp;&amp; d().keys().hasOnly(['pid']) &amp;&amp; d().pid is string
+          &amp;&amp; kid.split('_')[0] == d().pid
+          &amp;&amp; ((!exists(taken(d().pid)) &amp;&amp; room().state == 'lobby')
+              || get(taken(d().pid)).data.reset == true);
         allow read, delete: if isHost();
       }
       match /sessions/{uid} {
         allow read: if request.auth != null &amp;&amp; request.auth.uid == uid;
         allow create, update: if request.auth != null &amp;&amp; request.auth.uid == uid
-          &amp;&amp; exists(/databases/$(db)/documents/rooms/$(code)/keys/$(request.resource.data.pid + '_' + request.resource.data.k));
+          &amp;&amp; d().keys().hasOnly(['pid', 'k', 'at'])
+          &amp;&amp; existsAfter(/databases/$(db)/documents/rooms/$(code)/keys/$(d().pid + '_' + d().k));
       }
       match /taken/{pid} {
         allow get: if request.auth != null;
-        allow create, update: if isHost() || (request.auth != null &amp;&amp; myPid() == pid);
+        allow create, update: if isHost()
+          || (request.auth != null &amp;&amp; myPidAfter() == pid
+              &amp;&amp; d().keys().hasOnly(['t', 'reset']) &amp;&amp; d().reset == false);
       }
       match /players/{pid} {
         allow read: if isHost() || (request.auth != null &amp;&amp; resource.data.uid == request.auth.uid);
         allow create, update: if isHost() || (request.auth != null &amp;&amp; myPid() == pid
-          &amp;&amp; request.resource.data.uid == request.auth.uid);
+          &amp;&amp; d().uid == request.auth.uid
+          &amp;&amp; d().keys().hasOnly(['avatar', 'joinedAt', 'loginAt', 'uid'])
+          &amp;&amp; (!('avatar' in d()) || (d().avatar is map &amp;&amp; d().avatar.keys().hasOnly(['c', 's', 'p', 'h', 'k', 'a']))));
       }
       match /comments/{pid} {
         allow read: if isHost();
-        allow create: if request.auth != null &amp;&amp; request.resource.data.uid == request.auth.uid
-          &amp;&amp; request.resource.data.text is string &amp;&amp; request.resource.data.text.size() &lt;= 60;
+        allow create: if request.auth != null &amp;&amp; myPid() == pid
+          &amp;&amp; d().keys().hasOnly(['pid', 'text', 'uid', 'at'])
+          &amp;&amp; d().pid == pid &amp;&amp; d().uid == request.auth.uid
+          &amp;&amp; d().text is string &amp;&amp; d().text.size() &lt;= 60
+          &amp;&amp; room().state == 'comments';
       }
       match /answers/{aid} {
         allow read: if isHost();
-        allow create: if request.auth != null &amp;&amp; request.resource.data.uid == request.auth.uid;
+        allow create: if request.auth != null
+          &amp;&amp; d().keys().hasOnly(['q', 'pid', 'a', 'uid', 'at'])
+          &amp;&amp; d().uid == request.auth.uid
+          &amp;&amp; d().pid == myPid()
+          &amp;&amp; aid == string(d().q) + '_' + d().pid
+          &amp;&amp; d().a is string &amp;&amp; d().a.size() &lt;= 40
+          &amp;&amp; room().state == 'question'
+          &amp;&amp; d().q == room().qIndex
+          &amp;&amp; d().pid in room().roster
+          &amp;&amp; request.time &lt; room().qStart + duration.value(room().duration + 3, 's');
       }
     }
   }
@@ -549,7 +581,7 @@ const TYPE_LABEL = {mc:'객관식', ox:'OX', short:'단답형'};
 let toastT;
 function toast(msg, ms = 2600){ let t = $('.toast'); if(!t){ t = document.createElement('div'); t.className = 'toast'; document.body.appendChild(t); } t.textContent = msg; t.style.display = 'block'; clearTimeout(toastT); toastT = setTimeout(() => t.style.display = 'none', ms); }
 const sleep = ms => new Promise(r => setTimeout(r, ms));
-const norm = s => String(s ?? '').normalize('NFC').toLowerCase().replace(/[\s.,!?~'"`·:;()\[\]{}\-_/]/g, '');
+const norm = s => String(s ?? '').normalize('NFKC').toLowerCase().replace(/[\s.,!?~'"`·:;()\[\]{}\-_/]/g, '');
 const normOX = s => { const v = String(s ?? '').trim().toUpperCase(); if(['O','○','◯','0','ㅇ'].includes(v)) return 'O'; if(['X','×','✕','ㅌ'].includes(v)) return 'X'; return v; };
 const classOf = pid => /^\d{4}$/.test(pid) ? `${pid[0]}-${pid[1]}` : '기타';
 const numLabel = pid => /^\d{4}$/.test(pid) ? `${pid[0]}학년 ${pid[1]}반 ${parseInt(pid.slice(2),10)}번` : pid;
@@ -655,22 +687,28 @@ function LocalBackend(){
   const sub = (prefix, cb) => { const s = {prefix, cb}; subs.push(s); cb(); return () => subs.splice(subs.indexOf(s), 1); };
   return {
     mode:'demo',
+    offset:0,
+    ts: () => Date.now(),
     async init(){ return uid; },
     async getRoom(c){ return get('gb:r:'+c); },
     async setRoom(c, d){ put('gb:r:'+c, d); },
     async updateRoom(c, p){ put('gb:r:'+c, {...get('gb:r:'+c), ...p}); },
     onRoom(c, cb){ return sub('gb:r:'+c, () => cb(get('gb:r:'+c))); },
     async pinState(c, pid){ const t = get(`gb:t:${c}:${pid}`); return !t ? 'none' : t.reset ? 'reset' : 'taken'; },
-    async register(c, pid, h){ const t = get(`gb:t:${c}:${pid}`); if(t && !t.reset) throw denied(); put(`gb:k:${c}:${pid}`, h); put(`gb:t:${c}:${pid}`, {t:1, reset:false}); },
+    async register(c, pid, h){ const t = get(`gb:t:${c}:${pid}`), r = get('gb:r:'+c); if(t ? !t.reset : (r && r.state !== 'lobby')) throw denied(); put(`gb:k:${c}:${pid}`, h); put(`gb:t:${c}:${pid}`, {t:1, reset:false}); },
     async login(c, pid, h){ return get(`gb:k:${c}:${pid}`) === h; },
     async joinPlayer(c, pid, d){ const k = `gb:p:${c}:${pid}`; const old = get(k) || {}; put(k, {...old, ...d, joinedAt: d.joinedAt ? (old.joinedAt || Date.now()) : old.joinedAt, uid}); },
     async getMyPlayer(c, pid){ const p = get(`gb:p:${c}:${pid}`); return p && p.uid === uid ? p : null; },
     watchMe(c, pid, onKick){ let done = false; const un = sub(`gb:p:${c}:${pid}`, () => { const p = get(`gb:p:${c}:${pid}`); if(!done && p && p.uid !== uid){ done = true; onKick(); } }); return () => { done = true; un(); }; },
     async resetPin(c, pid){ put(`gb:k:${c}:${pid}`, null); put(`gb:t:${c}:${pid}`, {t:1, reset:true}); const k = `gb:p:${c}:${pid}`; put(k, {...(get(k)||{}), uid:''}); },
     onPlayers(c, cb){ return sub(`gb:p:${c}:`, () => cb(keysWith(`gb:p:${c}:`).map(k => ({pid:k.split(':')[3], ...get(k)})))); },
-    async submitComment(c, pid, text){ const k = `gb:cm:${c}:${pid}`; if(get(k)) throw denied(); put(k, {pid, text, uid}); },
+    async submitComment(c, pid, text){ const k = `gb:cm:${c}:${pid}`, r = get('gb:r:'+c); if(get(k) || !r || r.state !== 'comments') throw denied(); put(k, {pid, text, uid}); },
     onComments(c, cb){ return sub(`gb:cm:${c}:`, () => cb(keysWith(`gb:cm:${c}:`).map(get))); },
-    async submitAnswer(c, q, pid, a){ const k = `gb:a:${c}:${q}:${pid}`; if(get(k)) throw denied(); put(k, {q, pid, a, uid, at:Date.now()}); },
+    async submitAnswer(c, q, pid, a){
+      const k = `gb:a:${c}:${q}:${pid}`, r = get('gb:r:'+c);
+      // 실제 모드의 보안 규칙과 같은 검사: 진행 중인 문제, 명단 안, 마감(+3초) 전
+      if(get(k) || !r || r.state !== 'question' || r.qIndex !== q || !(r.roster || []).includes(pid) || Date.now() >= r.qStart + (r.duration + 3)*1000) throw denied();
+      put(k, {q, pid, a, uid, at:Date.now()}); },
     async countAnswers(c, q){ return keysWith(`gb:a:${c}:${q}:`).length; },
     async getAnswers(c, q){ return keysWith(`gb:a:${c}:${q}:`).map(get); },
   };
@@ -699,12 +737,33 @@ async function FireBackend(cfg){
     updateRoom: (c, p) => fs.updateDoc(R(c), p),
     onRoom: (c, cb) => fs.onSnapshot(R(c), s => cb(s.exists() ? s.data() : null), e => { console.error(e); toast('연결 오류: ' + e.code); }),
     async pinState(c, pid){ const s = await fs.getDoc(R(c, 'taken', pid)); return !s.exists() ? 'none' : s.data().reset ? 'reset' : 'taken'; },
+    // 세 문서를 한 번에 써요: 중간에 끊겨도 반쯤 등록된 상태가 남지 않아요
     async register(c, pid, h){
-      await fs.setDoc(R(c, 'keys', `${pid}_${h}`), {pid});
-      await fs.setDoc(R(c, 'sessions', uid), {pid, k:h, at:fs.serverTimestamp()});
-      await fs.setDoc(R(c, 'taken', pid), {t:1, reset:false});
+      const b = fs.writeBatch(db), t0 = Date.now();
+      b.set(R(c, 'keys', `${pid}_${h}`), {pid});
+      b.set(R(c, 'sessions', uid), {pid, k:h, at:fs.serverTimestamp()});
+      b.set(R(c, 'taken', pid), {t:1, reset:false});
+      try{ await b.commit(); }
+      catch(e){
+        if(e.code !== 'permission-denied') throw e;
+        // 예전 규칙(묶어 쓰기를 모름)을 쓰는 Firebase를 위해 하나씩 다시 시도. 새 규칙에서 진짜 거절이면 여기서도 거절돼요.
+        await fs.setDoc(R(c, 'keys', `${pid}_${h}`), {pid});
+        await fs.setDoc(R(c, 'sessions', uid), {pid, k:h, at:fs.serverTimestamp()});
+        await fs.setDoc(R(c, 'taken', pid), {t:1, reset:false});
+      }
+      await this.measure(c, t0, Date.now());
     },
-    async login(c, pid, h){ try{ await fs.setDoc(R(c, 'sessions', uid), {pid, k:h, at:fs.serverTimestamp()}); return true; }catch(e){ if(e.code === 'permission-denied') return false; throw e; } },
+    async login(c, pid, h){
+      const t0 = Date.now();
+      try{ await fs.setDoc(R(c, 'sessions', uid), {pid, k:h, at:fs.serverTimestamp()}); }catch(e){ if(e.code === 'permission-denied') return false; throw e; }
+      await this.measure(c, t0, Date.now()); return true;
+    },
+    // 내 시계와 서버 시계 차이(내 시각 - 서버 시각). 학생 타이머를 서버 마감 시각에 맞춰요.
+    offset:null,
+    async measure(c, t0, t1){
+      try{ const s = await fs.getDoc(R(c, 'sessions', uid)), at = s.exists() && s.data().at; if(at && at.toMillis) this.offset = Math.round((t0 + t1)/2) - at.toMillis(); }catch(e){ console.warn(e); }
+    },
+    ts: () => fs.serverTimestamp(),
     joinPlayer: (c, pid, d) => fs.setDoc(R(c, 'players', pid), {...d, ...(d.joinedAt ? {joinedAt:fs.serverTimestamp()} : {}), uid}, {merge:true}),
     async getMyPlayer(c, pid){ try{ const s = await fs.getDoc(R(c, 'players', pid)); return s.exists() && s.data().uid === uid ? s.data() : null; }catch(e){ return null; } },
     watchMe(c, pid, onKick){ let done = false; const kick = () => { if(!done){ done = true; un(); onKick(); } }; const un = fs.onSnapshot(R(c, 'players', pid), s => { if(s.exists() && s.data().uid !== uid) kick(); }, () => kick()); return () => { done = true; un(); }; },
@@ -1190,6 +1249,7 @@ window.addEventListener('resize', () => { clearTimeout(SEAT.rt); SEAT.rt = setTi
 function studentURL(){
   let u = location.origin + location.pathname + '?room=' + H.code;
   if(window.FIREBASE_CONFIG && B && B.mode === 'live') u += '&fb=' + encodeURIComponent(window.GB_FB.toShort(window.FIREBASE_CONFIG));
+  else if(!B || B.mode !== 'live') u += '&demo=1';
   return u;
 }
 function copyText(s, msg){
@@ -1337,7 +1397,8 @@ async function goQuestion(i){
   H.revN = 0; H.i = i; H.phase = 'question'; H.extra = new Set(); H.groups = null; H.submitted = 0; H.voided = false; H.lastOut = [];
   const q = H.quiz[i];
   H.startedAt = Date.now();
-  await B.updateRoom(H.code, {state:'question', qIndex:i, total:H.quiz.length, q:publicQ(q), duration:q.time, startedAt:H.startedAt, answerText:null, lastOut:[], revived:[], voided:false, eliminated:[...H.elim], alive:aliveList().length});
+  // qStart: 서버 시각(규칙이 마감을 판정), roster: 시작할 때 명단(명단 밖 학생은 관전)
+  await B.updateRoom(H.code, {state:'question', qIndex:i, total:H.quiz.length, q:publicQ(q), duration:Math.round(q.time), startedAt:H.startedAt, qStart:B.ts(), roster:H.roster, answerText:null, lastOut:[], revived:[], voided:false, eliminated:[...H.elim], alive:aliveList().length});
   saveSession(); renderStage(); sfx.reveal();
   startTimer(H.startedAt + q.time*1000);
 }
@@ -1370,12 +1431,20 @@ async function closeNow(manual){
   else await sleep(2500);  // 늦게 도착하는 답 기다리기
   await judge();
 }
-async function judge(){
-  const q = H.quiz[H.i];
+// 답 모으기. 규칙이 '본인 학번·명단 안·마감 전'만 받아 주므로 기기(uid)가 바뀌어도 그 학번의 답으로 인정해요.
+async function loadAnswers(){
   const raw = await B.getAnswers(H.code, H.i);
   const alive = new Set(candList());
-  H.ansMap = new Map(); H.ansAt = new Map();
-  for(const r of raw){ if(!alive.has(r.pid)) continue; const p = H.players.get(r.pid); if(p && p.uid && r.uid && p.uid !== r.uid) continue; H.ansMap.set(r.pid, r.a); H.ansAt.set(r.pid, r.at && r.at.toMillis ? r.at.toMillis() : (+r.at || 0)); }
+  H.ansMap = new Map(); H.ansAt = new Map(); H.rawN = raw.length;
+  for(const r of raw){ if(!alive.has(r.pid)) continue; H.ansMap.set(r.pid, r.a); H.ansAt.set(r.pid, r.at && r.at.toMillis ? r.at.toMillis() : (+r.at || 0)); }
+}
+// 정답 공개 직전: 채점 화면 뒤에 도착한 답이 있으면 다시 모아요(개수 확인은 읽기 1건).
+async function refreshAnswers(){
+  try{ if(await B.countAnswers(H.code, H.i) !== H.rawN){ await loadAnswers(); buildGroups(); } }catch(e){ console.warn(e); }
+}
+async function judge(){
+  const alive = new Set(candList());
+  await loadAnswers();
   H.qAlive = new Set(alive); H.okSet = null;
   H.phase = 'judging'; saveSession(); buildGroups(); renderStage(); sfx.drum();
 }
@@ -1402,6 +1471,7 @@ function toggleAccept(k){
   saveSession(); buildGroups(); renderStage();
 }
 async function reveal(){
+  await refreshAnswers();
   if(isRev()) return revealRevival();
   const okPids = new Set(H.groups.filter(g => g.ok).flatMap(g => g.pids));
   const alive = aliveList();
@@ -1519,7 +1589,7 @@ function showList(){
 const SKEY = 'gb:stu:v1';
 const SST = window.FIREBASE_CONFIG ? localStorage : sessionStorage;  // 실제 모드: 탭을 닫았다 열어도 이어짐
 const S = { code:null, pid:null, kicked:false, room:null, my:{}, localEnd:{}, tick:null, lastSig:'' };
-function stuSave(){ SST.setItem(SKEY, JSON.stringify({code:S.code, pid:S.pid, av:S.av, cmDone:!!S.cmDone, my:S.my, localEnd:S.localEnd})); }
+function stuSave(){ SST.setItem(SKEY, JSON.stringify({code:S.code, pid:S.pid, k:S.k, av:S.av, cmDone:!!S.cmDone, my:S.my, localEnd:S.localEnd})); }
 
 function stuInit(){
   $('#stu').classList.remove('hidden');
@@ -1535,7 +1605,11 @@ async function stuResume(){
     if(!room){ SST.removeItem(SKEY); return stuJoinForm('방이 닫혔어요.'); }
     $('#sTitle').textContent = room.title || '2026 도전! 골든벨';
     const me = await B.getMyPlayer(S.code, S.pid);
-    if(me){ S.av = me.avatar || S.av; return stuListen(); }
+    if(me){
+      // 저장해 둔 비밀번호 해시로 세션을 다시 써서 서버 시계 차이도 다시 재요. 비밀번호가 초기화됐으면 처음부터.
+      if(S.k && !(await B.login(S.code, S.pid, S.k))){ S.k = null; stuSave(); return stuJoinForm('비밀번호가 초기화됐어요. 학번을 넣고 새 비밀번호를 정해 주세요.'); }
+      S.av = me.avatar || S.av; return stuListen();
+    }
     stuJoinForm();
   }catch(e){ console.error(e); stuJoinForm('연결에 실패했어요. 잠시 후 다시 시도해 주세요.'); }
 }
@@ -1561,7 +1635,7 @@ function stuJoinForm(err = ''){
       const room = await B.getRoom(code);
       if(!room){ $('#jGo').disabled = false; return $('#jErr').textContent = window.GB_FB.source === 'legacy' ? '방을 찾을 수 없어요. 코드를 확인하거나, 선생님이 보낸 링크(QR)로 다시 들어와 주세요.' : '방을 찾을 수 없어요. 코드를 확인해 주세요.'; }
       $('#sTitle').textContent = room.title || '2026 도전! 골든벨';
-      if(S.code !== code || S.pid !== pid){ S.my = {}; S.localEnd = {}; S.av = null; }
+      if(S.code !== code || S.pid !== pid){ S.my = {}; S.localEnd = {}; S.av = null; S.k = null; }
       Object.assign(S, {code, pid});
       const st = await B.pinState(code, pid);
       if(st === 'none' && room.state !== 'lobby'){ $('#jGo').disabled = false; return $('#jErr').textContent = '이미 대회가 시작돼서 새로 입장할 수 없어요.'; }
@@ -1594,20 +1668,25 @@ function stuPin(mode, err = ''){
       const h = await hashPin(S.code, S.pid, p1);
       if(mode === 'login'){
         if(!(await B.login(S.code, S.pid, h))){ return stuPin('login', '비밀번호가 틀렸어요.'); }
+        S.k = h;
         await B.joinPlayer(S.code, S.pid, {loginAt:Date.now()});
         const me = await B.getMyPlayer(S.code, S.pid); S.av = (me && me.avatar) || S.av || randAv();
         stuSave(); return stuListen();
       }
       if(mode === 'reset'){
-        await B.register(S.code, S.pid, h);
+        await B.register(S.code, S.pid, h); S.k = h;
         await B.joinPlayer(S.code, S.pid, {loginAt:Date.now()});
         const me = await B.getMyPlayer(S.code, S.pid); S.av = (me && me.avatar) || randAv();
         stuSave(); return stuListen();
       }
       S.av = S.av || randAv();
       stuMaker(async av => {
-        try{ await B.register(S.code, S.pid, h); }
-        catch(e){ if(e.code === 'permission-denied') return stuJoinForm('이미 등록된 학번이에요. 비밀번호로 들어와 주세요.'); throw e; }
+        try{ await B.register(S.code, S.pid, h); S.k = h; }
+        catch(e){
+          if(e.code !== 'permission-denied') throw e;
+          const room = await B.getRoom(S.code).catch(() => null);
+          return stuJoinForm(room && room.state !== 'lobby' ? '이미 대회가 시작돼서 새로 입장할 수 없어요.' : '이미 등록된 학번이에요. 비밀번호로 들어와 주세요.');
+        }
         await B.joinPlayer(S.code, S.pid, {avatar:av, joinedAt:true});
         S.av = av; stuSave(); stuListen();
       }, () => stuPin('new'));
@@ -1651,9 +1730,17 @@ function stuListen(){
   clearInterval(S.tick); S.tick = setInterval(stuTick, 200);
 }
 const amOut = r => (r.eliminated || []).includes(S.pid);
+const inGame = r => !r.roster || r.roster.includes(S.pid);   // 시작할 때 명단에 있었나
+const canAnswer = r => inGame(r) && (r.q && r.q.revival ? amOut(r) : !amOut(r));
+// 이 문제의 마감 시각(내 시계 기준). 서버가 찍은 시작 시각 + 시계 차이로 계산하고, 모르면 처음 본 때부터 셈.
+function qEnd(r){
+  const dur = r.duration*1000, mine = Date.now() + dur;
+  const st = r.qStart && r.qStart.toMillis ? (B.offset == null ? null : r.qStart.toMillis() + B.offset) : typeof r.qStart === 'number' ? r.qStart : null;
+  return st == null ? mine : Math.min(mine, st + dur);
+}
 function stuMe(r){
-  const out = r && r.state !== 'lobby' && amOut(r);
-  $('#sMe').innerHTML = `<div style="display:flex;align-items:center;gap:6px"><div>${esc(S.pid)}<br>${r && r.state !== 'lobby' ? `<span class="st-chip ${out?'dead':'alive'}">${out ? '탈락' : '생존'}</span>` : ''}</div><div class="meav">${avatarSVG(S.av, '', S.pid)}</div></div>`;
+  const out = r && r.state !== 'lobby' && (amOut(r) || !inGame(r));
+  $('#sMe').innerHTML = `<div style="display:flex;align-items:center;gap:6px"><div>${esc(S.pid)}<br>${r && r.state !== 'lobby' ? `<span class="st-chip ${out?'dead':'alive'}">${!inGame(r) ? '관전' : out ? '탈락' : '생존'}</span>` : ''}</div><div class="meav">${avatarSVG(S.av, '', S.pid)}</div></div>`;
 }
 function stuRender(){
   const r = S.room, body = $('#sBody');
@@ -1670,20 +1757,21 @@ function stuRender(){
     return;
   }
   if(r.state === 'question' || r.state === 'closed'){
-    if(S.localEnd[r.qIndex] === undefined){ S.localEnd[r.qIndex] = Date.now() + r.duration*1000; stuSave(); }
-    const q = r.q, out = amOut(r), my = S.my[r.qIndex], can = q.revival ? out : !out;
+    if(S.localEnd[r.qIndex] === undefined){ S.localEnd[r.qIndex] = qEnd(r); stuSave(); }
+    const q = r.q, out = amOut(r), my = S.my[r.qIndex], can = canAnswer(r);
     const open = can && my === undefined && r.state === 'question' && Date.now() < S.localEnd[r.qIndex];
     let inputs = '';
     if(q.type === 'mc') inputs = `<div class="sopts">${q.choices.map((c, j) => c.trim() ? `<button class="sopt k${j+1} ${my === String(j+1) ? 'picked' : ''}" data-a="${j+1}" ${open ? '' : 'disabled'}><span class="n">${j+1}</span><span>${esc(c)}</span></button>` : '').join('')}</div>`;
     else if(q.type === 'ox') inputs = `<div class="sox"><button class="o ${my==='O'?'picked':''}" data-a="O" ${open?'':'disabled'}>O</button><button class="x ${my==='X'?'picked':''}" data-a="X" ${open?'':'disabled'}>X</button></div>`;
     else inputs = open ? `<div class="sshort"><input id="sAns" maxlength="40" placeholder="정답을 입력하세요" autocomplete="off"><button class="btn primary" id="sSend">제출</button></div>` : '';
     let note = '';
-    if(q.revival && !out) note = '패자부활전이 진행 중이에요.<br>탈락한 친구들이 푸는 동안 잠시 쉬어요.';
+    if(!inGame(r)) note = '대회가 시작된 뒤에 들어와서<br>이번 대회는 관전만 할 수 있어요.';
+    else if(q.revival && !out) note = '패자부활전이 진행 중이에요.<br>탈락한 친구들이 푸는 동안 잠시 쉬어요.';
     else if(out && !q.revival) note = '탈락했어요. 문제는 계속 볼 수 있어요.';
     else if(my !== undefined) note = `제출 완료! 내 답: <b>${esc(q.type === 'mc' ? my + '번' : my)}</b><br>정답 공개를 기다려요.`;
     else if(!open) note = '시간이 끝났어요. 정답 공개를 기다려요.';
     body.innerHTML = `
-      ${q.revival ? `<div class="revnote">🔥 패자부활전! ${out ? '맞히면 다시 살아나요' : '탈락한 학생만 풀어요'}</div>` : out ? '<div class="spect">탈락 — 관전 중</div>' : ''}
+      ${!inGame(r) ? '<div class="spect">관전 중</div>' : q.revival ? `<div class="revnote">🔥 패자부활전! ${out ? '맞히면 다시 살아나요' : '탈락한 학생만 풀어요'}</div>` : out ? '<div class="spect">탈락 — 관전 중</div>' : ''}
       <div class="tbar"><div id="sBar" style="width:100%"></div></div>
       <div class="sq"><div class="meta"><span>Q${r.qIndex+1} / ${r.total}</span><span>${TYPE_LABEL[q.type]} · <span id="sSec"></span></span></div>
         <div class="txt">${esc(q.text)}</div>${q.img ? `<img src="${esc(q.img)}" alt="">` : ''}</div>
@@ -1700,7 +1788,8 @@ function stuRender(){
     const lastOut = (r.lastOut || []).includes(S.pid), revived = (r.revived || []).includes(S.pid);
     const mine = my === undefined ? '' : `<br>내 답: <b>${esc(r.q.type === 'mc' ? my + '번' : my)}</b>`;
     let e, m, s;
-    if(r.q && r.q.revival){
+    if(!inGame(r)){ e = '👀'; m = '관전 중'; s = `정답: <b>${esc(r.answerText)}</b>`; }
+    else if(r.q && r.q.revival){
       const lim = (r.revOk || 0) > (r.revived || []).length;
       if(revived && !out){ e = '🔥'; m = '부활!'; s = `패자부활전 통과! 다시 도전해요.<br>정답: <b>${esc(r.answerText)}</b>${mine}`; }
       else if(out){ e = '😢'; m = '아쉬워요'; s = `정답: <b>${esc(r.answerText)}</b>${mine}${lim && my !== undefined ? '<br>(빨리 맞힌 순서로 부활 인원이 정해졌어요)' : ''}`; }
@@ -1740,7 +1829,7 @@ function stuTick(){
   const bar = $('#sBar'), sec = $('#sSec');
   if(bar) bar.style.width = (r.state === 'closed' ? 0 : left / (r.duration*1000) * 100) + '%';
   if(sec) sec.textContent = r.state === 'closed' ? '마감' : Math.ceil(left/1000) + '초';
-  const open = (r.q && r.q.revival ? amOut(r) : !amOut(r)) && S.my[r.qIndex] === undefined && r.state === 'question' && left > 0;
+  const open = canAnswer(r) && S.my[r.qIndex] === undefined && r.state === 'question' && left > 0;
   if(!open && $('#sBody').querySelector('[data-a]:not([disabled]), #sAns')){ S.lastSig = ''; stuRender(); }
 }
 async function stuSubmit(a){
@@ -1755,7 +1844,11 @@ async function stuSubmit(a){
     S.my[qi] = a;
   }catch(e){
     clearTimeout(slow);
-    if(e.code === 'permission-denied'){ S.my[qi] = S.my[qi] ?? a; toast('이미 제출했어요.'); }
+    if(e.code === 'permission-denied'){
+      const now = S.room;
+      if(!now || now.state !== 'question' || now.qIndex !== qi || Date.now() >= S.localEnd[qi]){ toast('마감돼서 제출되지 않았어요.', 4000); S.lastSig = ''; stuRender(); return; }
+      S.my[qi] = S.my[qi] ?? a; toast('이미 제출했어요.');
+    }
     else { console.error(e); toast('전송에 실패했어요. 다시 눌러 주세요.'); S.lastSig = ''; stuRender(); return; }
   }
   stuSave(); S.lastSig = ''; stuRender();
