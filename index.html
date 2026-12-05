@@ -1621,15 +1621,17 @@ function stuJoinForm(err = ''){
     <div class="joincard">
       <h2>골든벨 입장</h2>
       <input id="jCode" inputmode="numeric" maxlength="6" placeholder="입장 코드" value="${esc(params.get('room') || S.code || '')}">
-      <input id="jPid" inputmode="numeric" maxlength="5" placeholder="학번 5자리 (예: 10215)" value="${esc(S.pid || '')}">
+      <input id="jPid" inputmode="numeric" maxlength="5" placeholder="학번 (예: 1215 또는 10215)" value="${esc(S.pid || '')}">
       <div class="err" id="jErr">${esc(err)}</div>
       <button class="btn primary" id="jGo">다음</button>
       ${window.FIREBASE_CONFIG ? '' : '<p style="font-size:.8rem;color:#7a5a00;text-align:center;margin-top:10px">체험 모드: 교사 화면과 같은 브라우저의 다른 탭에서만 연결돼요.</p>'}
     </div>`;
   const go = async () => {
-    const code = $('#jCode').value.trim(), pid = $('#jPid').value.trim();
+    const code = $('#jCode').value.trim(), raw = $('#jPid').value.trim();
     if(!/^\d{6}$/.test(code)) return $('#jErr').textContent = '입장 코드 6자리를 확인해 주세요.';
-    if(!/^[1-3](0[1-9]|[1-2]\d)\d\d$/.test(pid) || pid.endsWith('00')) return $('#jErr').textContent = '학번 5자리를 확인해 주세요. (예: 1학년 2반 15번 → 10215)';
+    // 4자리(1215)로 넣어도 5자리(10215)로 바꿔 저장해요. 같은 학생이 두 번 잡히지 않게.
+    const pid = /^[1-3][1-9]\d\d$/.test(raw) ? raw[0] + '0' + raw.slice(1) : raw;
+    if(!/^[1-3](0[1-9]|[1-2]\d)\d\d$/.test(pid) || pid.endsWith('00')) return $('#jErr').textContent = '학번을 확인해 주세요. (예: 1학년 2반 15번 → 1215 또는 10215)';
     $('#jGo').disabled = true; $('#jErr').textContent = '';
     try{
       await getBackend(); await B.init();
