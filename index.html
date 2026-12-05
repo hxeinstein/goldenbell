@@ -583,8 +583,9 @@ function toast(msg, ms = 2600){ let t = $('.toast'); if(!t){ t = document.create
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const norm = s => String(s ?? '').normalize('NFKC').toLowerCase().replace(/[\s.,!?~'"`·:;()\[\]{}\-_/]/g, '');
 const normOX = s => { const v = String(s ?? '').trim().toUpperCase(); if(['O','○','◯','0','ㅇ'].includes(v)) return 'O'; if(['X','×','✕','ㅌ'].includes(v)) return 'X'; return v; };
-const classOf = pid => /^\d{4}$/.test(pid) ? `${pid[0]}-${pid[1]}` : '기타';
-const numLabel = pid => /^\d{4}$/.test(pid) ? `${pid[0]}학년 ${pid[1]}반 ${parseInt(pid.slice(2),10)}번` : pid;
+// 학번 5자리: 학년 1 + 반 2 + 번호 2 (예: 10215 = 1학년 2반 15번)
+const classOf = pid => /^\d{5}$/.test(pid) ? `${pid[0]}-${parseInt(pid.slice(1,3),10)}` : '기타';
+const numLabel = pid => /^\d{5}$/.test(pid) ? `${pid[0]}학년 ${parseInt(pid.slice(1,3),10)}반 ${parseInt(pid.slice(3),10)}번` : pid;
 const TAGC = {'1':'#ffffff','2':'#ffe066','3':'#9ad8ff'};
 const classLabel = c => c === '기타' ? '기타' : `${c.split('-')[0]}학년 ${c.split('-')[1]}반`;
 
@@ -644,7 +645,7 @@ function avatarSVG(av, cls = '', tag = ''){
     <circle cx="60" cy="17" r="3.5" fill="${cap}" ${ol}/>
     <path d="M38 30q6-8 15-9" stroke="#fff" stroke-width="3" opacity=".35" fill="none" stroke-linecap="round"/>
     ${eyes}${mouth}${face}${head}
-    ${tag ? `<g transform="rotate(16 79 29)"><rect x="65" y="22" width="28" height="14" rx="2.5" fill="${TAGC[tag[0]] || '#fff'}" stroke="#1b1f33" stroke-width="1.8"/><text x="79" y="32.6" text-anchor="middle" font-size="10.5" font-weight="900" fill="#1b1f33" font-family="Arial,sans-serif" letter-spacing="-.3">${esc(tag)}</text></g>` : ''}
+    ${tag ? `<g transform="rotate(16 79 29)"><rect x="${tag.length > 4 ? 62 : 65}" y="22" width="${tag.length > 4 ? 34 : 28}" height="14" rx="2.5" fill="${TAGC[tag[0]] || '#fff'}" stroke="#1b1f33" stroke-width="1.8"/><text x="79" y="32.6" text-anchor="middle" font-size="${tag.length > 4 ? 10 : 10.5}" font-weight="900" fill="#1b1f33" font-family="Arial,sans-serif" letter-spacing="-.3">${esc(tag)}</text></g>` : ''}
   </svg>`;
 }
 
@@ -1620,15 +1621,17 @@ function stuJoinForm(err = ''){
     <div class="joincard">
       <h2>골든벨 입장</h2>
       <input id="jCode" inputmode="numeric" maxlength="6" placeholder="입장 코드" value="${esc(params.get('room') || S.code || '')}">
-      <input id="jPid" inputmode="numeric" maxlength="4" placeholder="학번 4자리 (예: 1215)" value="${esc(S.pid || '')}">
+      <input id="jPid" inputmode="numeric" maxlength="5" placeholder="학번 (예: 1215 또는 10215)" value="${esc(S.pid || '')}">
       <div class="err" id="jErr">${esc(err)}</div>
       <button class="btn primary" id="jGo">다음</button>
       ${window.FIREBASE_CONFIG ? '' : '<p style="font-size:.8rem;color:#7a5a00;text-align:center;margin-top:10px">체험 모드: 교사 화면과 같은 브라우저의 다른 탭에서만 연결돼요.</p>'}
     </div>`;
   const go = async () => {
-    const code = $('#jCode').value.trim(), pid = $('#jPid').value.trim();
+    const code = $('#jCode').value.trim(), raw = $('#jPid').value.trim();
     if(!/^\d{6}$/.test(code)) return $('#jErr').textContent = '입장 코드 6자리를 확인해 주세요.';
-    if(!/^[1-3][1-9]\d\d$/.test(pid) || pid.endsWith('00')) return $('#jErr').textContent = '학번 4자리를 확인해 주세요. (예: 1학년 2반 15번 → 1215)';
+    // 4자리(1215)로 넣어도 5자리(10215)로 바꿔 저장해요. 같은 학생이 두 번 잡히지 않게.
+    const pid = /^[1-3][1-9]\d\d$/.test(raw) ? raw[0] + '0' + raw.slice(1) : raw;
+    if(!/^[1-3](0[1-9]|[1-2]\d)\d\d$/.test(pid) || pid.endsWith('00')) return $('#jErr').textContent = '학번을 확인해 주세요. (예: 1학년 2반 15번 → 1215 또는 10215)';
     $('#jGo').disabled = true; $('#jErr').textContent = '';
     try{
       await getBackend(); await B.init();
