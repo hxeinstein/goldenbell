@@ -4,6 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
 <title>2026 도전! 골든벨</title>
+<meta name="author" content="과하개쌤 · Instagram @too.much.science">
 <script>
 /* ============================================================
    Firebase 연결 설정
@@ -378,6 +379,10 @@ body{font-synthesis:none;font-family:"Jua","Noto Sans CJK KR","Noto Sans KR",san
 @keyframes bubin{0%{transform:scale(.4);opacity:0}100%{transform:scale(1);opacity:1}}
 @keyframes bubout{to{transform:translateY(-4vh);opacity:0}}
 .ctitle{text-align:center}
+.made{margin-top:26px;text-align:center;font-size:.78rem;line-height:1.6;color:#dfe6ff;opacity:.85}
+#stu{display:flex;flex-direction:column}#stu .made{margin-top:auto;padding-top:26px;color:#5b3a16;opacity:1}
+.accs{margin-top:3px;font-size:.74rem;line-height:1.4;color:var(--muted);word-break:keep-all;overflow-wrap:anywhere}
+.mlist.rooms{grid-template-columns:repeat(auto-fill,minmax(300px,1fr));margin-top:10px}.mlist.rooms button{flex:none;padding:5px 10px;border-radius:8px;font-weight:800;font-size:.82rem}
 .stuc textarea{width:100%;min-height:90px;border:3px solid #e2b77a;border-radius:14px;padding:12px;font-size:1.15rem;font-family:inherit;color:var(--ink);background:#fff}
 </style>
 </head>
@@ -411,7 +416,8 @@ body{font-synthesis:none;font-family:"Jua","Noto Sans CJK KR","Noto Sans KR",san
         <li><b>console.firebase.google.com</b>에 구글 계정으로 들어가 <b>프로젝트 만들기</b> (애널리틱스는 꺼도 돼요).</li>
         <li>왼쪽 메뉴 <b>빌드 → Authentication → 시작하기 → 로그인 방법 → '익명'</b>을 사용 설정.</li>
         <li><b>빌드 → Firestore Database → 데이터베이스 만들기</b> (위치: <b>asia-northeast3 (서울)</b>, <b>프로덕션 모드</b>).</li>
-        <li>Firestore의 <b>규칙</b> 탭 내용을 모두 지우고 아래 내용을 붙여 넣은 뒤 <b>게시</b>. <b style="color:#c0392b">(2026년 12월에 규칙이 바뀌었어요. 예전에 붙여 넣었다면 다시 붙여 넣어 주세요.)</b> <button class="btn" id="btnCopyRules" style="padding:2px 10px;font-size:.85rem">규칙 복사</button>
+        <li>Firestore의 <b>규칙</b> 탭 내용을 모두 지우고 아래 내용을 붙여 넣은 뒤 <b>게시</b>. <b style="color:#c0392b">(2026년 12월 말에 규칙이 바뀌었어요. 예전에 붙여 넣었다면 다시 붙여 넣어 주세요. 그래야 방 기록을 지울 수 있어요.)</b> <button class="btn" id="btnCopyRules" style="padding:2px 10px;font-size:.85rem">규칙 복사</button>
+          <label class="field" style="margin:8px 0;max-width:620px">방을 만들 수 있는 구글 계정 (선택). 적으면 이 계정만 방을 만들 수 있어요. 여러 명은 쉼표로.<input id="ruleMails" placeholder="예) teacher@school.kr, kim@school.kr" autocomplete="off"></label>
 <pre>rules_version = '2';
 service cloud.firestore {
   match /databases/{db}/documents {
@@ -424,42 +430,45 @@ service cloud.firestore {
       function myPidAfter() { return getAfter(sessPath()).data.pid; }
       function taken(pid) { return /databases/$(db)/documents/rooms/$(code)/taken/$(pid); }
       function d() { return request.resource.data; }
+      function okPid(p) { return p.matches('^[1-9][0-9]{4}$'); }
 
       allow get: if request.auth != null;
-      // 허락된 구글 계정만 방을 만들게 하려면 아래 줄 끝의 ; 앞에 이어 붙이세요:
-      //   &amp;&amp; request.auth.token.email in ['teacher@school.kr']
+      allow list: if request.auth != null &amp;&amp; resource.data.hostUid == request.auth.uid;
       allow create: if request.auth != null &amp;&amp; d().hostUid == request.auth.uid;
       allow update, delete: if request.auth != null &amp;&amp; resource.data.hostUid == request.auth.uid;
 
       match /keys/{kid} {
         allow create: if request.auth != null
           &amp;&amp; d().keys().hasOnly(['pid']) &amp;&amp; d().pid is string
-          &amp;&amp; kid.split('_')[0] == d().pid
+          &amp;&amp; kid.split('_')[0] == d().pid &amp;&amp; okPid(d().pid)
           &amp;&amp; ((!exists(taken(d().pid)) &amp;&amp; room().state == 'lobby')
               || get(taken(d().pid)).data.reset == true);
         allow read, delete: if isHost();
       }
       match /sessions/{uid} {
-        allow read: if request.auth != null &amp;&amp; request.auth.uid == uid;
+        allow read: if (request.auth != null &amp;&amp; request.auth.uid == uid) || isHost();
+        allow delete: if isHost();
         allow create, update: if request.auth != null &amp;&amp; request.auth.uid == uid
           &amp;&amp; d().keys().hasOnly(['pid', 'k', 'at'])
           &amp;&amp; existsAfter(/databases/$(db)/documents/rooms/$(code)/keys/$(d().pid + '_' + d().k));
       }
       match /taken/{pid} {
         allow get: if request.auth != null;
+        allow list, delete: if isHost();
         allow create, update: if isHost()
-          || (request.auth != null &amp;&amp; myPidAfter() == pid
+          || (request.auth != null &amp;&amp; myPidAfter() == pid &amp;&amp; okPid(pid)
               &amp;&amp; d().keys().hasOnly(['t', 'reset']) &amp;&amp; d().reset == false);
       }
       match /players/{pid} {
         allow read: if isHost() || (request.auth != null &amp;&amp; resource.data.uid == request.auth.uid);
+        allow delete: if isHost();
         allow create, update: if isHost() || (request.auth != null &amp;&amp; myPid() == pid
           &amp;&amp; d().uid == request.auth.uid
           &amp;&amp; d().keys().hasOnly(['avatar', 'joinedAt', 'loginAt', 'uid'])
           &amp;&amp; (!('avatar' in d()) || (d().avatar is map &amp;&amp; d().avatar.keys().hasOnly(['c', 's', 'p', 'h', 'k', 'a']))));
       }
       match /comments/{pid} {
-        allow read: if isHost();
+        allow read, delete: if isHost();
         allow create: if request.auth != null &amp;&amp; myPid() == pid
           &amp;&amp; d().keys().hasOnly(['pid', 'text', 'uid', 'at'])
           &amp;&amp; d().pid == pid &amp;&amp; d().uid == request.auth.uid
@@ -467,7 +476,7 @@ service cloud.firestore {
           &amp;&amp; room().state == 'comments';
       }
       match /answers/{aid} {
-        allow read: if isHost();
+        allow read, delete: if isHost();
         allow create: if request.auth != null
           &amp;&amp; d().keys().hasOnly(['q', 'pid', 'a', 'uid', 'at'])
           &amp;&amp; d().uid == request.auth.uid
@@ -495,6 +504,7 @@ service cloud.firestore {
   <div class="panel" id="resumePanel" style="display:none">
     <h2>진행하던 방이 있어요</h2>
     <div class="row"><span id="resumeInfo"></span><button class="btn primary" id="btnResume">이어서 진행</button><button class="btn" id="btnDiscard">버리고 새로 시작</button></div>
+    <p class="small" style="margin-top:8px">버려도 학생 학번과 답은 Firebase에 남아 있어요. 아래 ④에서 지울 수 있어요.</p>
   </div>
 
   <div class="panel">
@@ -524,7 +534,8 @@ service cloud.firestore {
     <div class="tw"><table class="qtable"><thead><tr>
       <th style="width:38px">#</th><th style="width:96px">유형</th><th>문제</th><th style="width:34%">보기 (객관식만)</th><th style="width:120px">정답</th><th style="width:70px">시간</th><th style="width:150px">그림 주소(선택)</th><th style="width:104px">패자부활 · 최대 인원</th><th style="width:84px"></th>
     </tr></thead><tbody id="qBody"></tbody></table></div>
-    <p class="small" style="margin-top:8px">정답 적는 법 — 객관식: 번호(복수 정답은 <b>2,3</b>) · OX: <b>O</b> 또는 <b>X</b> · 단답형: 인정할 답을 쉼표로(<b>관성,관성의 법칙</b>). 단답형은 띄어쓰기·대소문자·문장부호를 무시하고 채점해요.</p>
+    <p class="small" style="margin-top:8px">정답 적는 법 — 객관식: 번호(복수 정답은 <b>2,3</b>) · OX: <b>O</b> 또는 <b>X</b> · 단답형: 인정할 답을 쉼표로(<b>관성,관성의 법칙</b>). 답 안에 쉼표가 있으면 <b>;</b>로 나눠요(<b>1, 2; 2, 1</b>).<br>
+      단답형은 띄어쓰기·대소문자·문장부호를 무시하고 채점해요. 숫자의 <b>-5</b>, <b>3.14</b>, <b>3/4</b>, <b>1:2</b>는 부호까지 맞아야 정답이고, 채점 화면에서 다른 답을 눌러 정답으로 인정할 수도 있어요.</p>
     <details class="guide"><summary>엑셀·구글 시트에서 한꺼번에 붙여 넣기</summary>
       <p class="small" style="margin:8px 0">열 순서: <b>유형 | 문제 | 보기1 | 보기2 | 보기3 | 보기4 | 정답 | 시간 | 그림주소</b> (유형: 객관식 / OX / 단답형). 시트에서 행을 복사해 아래에 붙여 넣으세요. 첫 줄이 '유형'이면 제목 줄로 보고 건너뜁니다.</p>
       <textarea class="paste" id="pasteArea" placeholder="여기에 붙여 넣기"></textarea>
@@ -536,6 +547,14 @@ service cloud.firestore {
     <h2>③ 방 만들기</h2>
     <div class="row"><button class="btn primary" style="font-size:1.2rem" id="btnCreate">방 만들고 입장 화면 열기</button><span class="small">방을 만들면 TV에 띄울 입장 화면이 열려요. 학생은 QR이나 [학생 링크 복사]로 보낸 주소로 들어와요.</span></div>
   </div>
+
+  <div class="panel">
+    <h2>④ 지난 방 기록 지우기</h2>
+    <p class="small" style="margin-bottom:8px">대회가 끝나면 학생 학번·답·소감을 지워 주세요. 지운 기록은 되돌릴 수 없어요.</p>
+    <div class="row"><button class="btn" id="btnRooms">지난 방 불러오기</button><span class="small" id="roomsMsg"></span></div>
+    <div class="mlist rooms" id="roomsList"></div>
+  </div>
+  <p class="made">만든 사람 과하개쌤 · Instagram @too.much.science<br>학번·답·소감은 선생님이 연결한 Firebase에 저장돼요. 구글 글꼴과 QR 만들기(cdnjs)를 써요.</p>
 </div>
 
 <!-- ================= 교사: 무대 ================= -->
@@ -557,6 +576,7 @@ service cloud.firestore {
     <button class="btn ghost sec" id="btnTidy">자리 정리</button>
     <button class="btn ghost sec" id="btnList">명단</button>
     <button class="btn ghost sec" id="btnEnd">대회 종료</button>
+    <button class="btn ghost hidden" id="btnWipe">이 방 기록 지우기</button>
     <button class="btn ghost sec" id="btnFull">전체화면</button>
     <button class="btn ghost" id="btnMin" title="버튼 줄이기">⋯</button>
   </div>
@@ -569,6 +589,7 @@ service cloud.firestore {
     <div class="me" id="sMe"></div>
   </div>
   <div id="sBody"></div>
+  <p class="made">만든 사람 과하개쌤 · Instagram @too.much.science<br>학번·답·소감은 대회를 연 선생님의 Firebase에 저장돼요.</p>
 </div>
 
 <script type="module">
@@ -581,7 +602,24 @@ const TYPE_LABEL = {mc:'객관식', ox:'OX', short:'단답형'};
 let toastT;
 function toast(msg, ms = 2600){ let t = $('.toast'); if(!t){ t = document.createElement('div'); t.className = 'toast'; document.body.appendChild(t); } t.textContent = msg; t.style.display = 'block'; clearTimeout(toastT); toastT = setTimeout(() => t.style.display = 'none', ms); }
 const sleep = ms => new Promise(r => setTimeout(r, ms));
-const norm = s => String(s ?? '').normalize('NFKC').toLowerCase().replace(/[\s.,!?~'"`·:;()\[\]{}\-_/]/g, '');
+/* 단답형 비교용 글자로 바꾸기: 띄어쓰기·대소문자·문장부호는 무시하지만, 뜻이 달라지는 부호(-5, 3.14, 3/4, 1:2, Cl-)는 남겨요. */
+const EVENT = '운동|전쟁|혁명|광복|항쟁|사변|사태|의거|선언|정변|개혁|조치|사건|민주|만세|해방|독립|절|기념|대첩|봉기|시위|참사|테러';
+const norm = s => {
+  let v = String(s ?? '').normalize('NFKC').toLowerCase().replace(/\s+/g, '');
+  v = v.replace(/[\u2010-\u2015\u2212\u2043\ufe58\ufe63]/g, '-').replace(/[\u2044\u2215]/g, '/').replace(/[\u2236\ua789]/g, ':').replace(/[\u223c\u301c]/g, '~');
+  v = v.replace(/(\d)[·ㆍ・•∙⋅](?=\d)/g, '$1.').replace(new RegExp(`(\\d)\\.(?=\\d+[가-힣]{0,4}(?:${EVENT}))`, 'g'), '$1');  // 3·1 운동 = 3.1운동 = 31운동
+  v = v.replace(/(\d),(?=\d{3}(?!\d))/g, '$1');                          // 1,000 = 1000
+  v = v.replace(/(\d)~(?=\d)/g, '$1-');                                   // 1~3 = 1-3
+  v = [...v].map((c, i) => {
+    const a = v[i-1] || '', b = v[i+1] || '';
+    if(c === '.') return /\d/.test(b) && !/[a-z가-힣]/.test(a) ? c : '';     // 소수점만 남겨요
+    if(c === '-') return /[a-z가-힣]/.test(a) ? (/[a-z]/.test(a) && !b ? c : '') : /\d/.test(b) || (/\d/.test(a) && !b) ? c : '';  // 음수·범위·이온(cl-). 탄소-14의 이음표는 무시
+    if(c === '/') return /[a-z0-9)]/.test(a) && /[a-z0-9(]/.test(b) ? c : '';
+    if(c === ':' || c === ',') return /\d/.test(a) && /[-\d]/.test(b) ? c : '';
+    return /[!?~'"`·ㆍ・;()\[\]{}_]/.test(c) ? '' : c;
+  }).join('');
+  return v.replace(/(^|[^\d.])\.(?=\d)/g, '$10.').replace(/(^|[^\d.])0+(?=\d)/g, '$1').replace(/(\d+\.\d*?)0+(?!\d)/g, '$1').replace(/\.(?!\d)/g, '');  // .5 = 0.5, 3.0 = 3
+};
 const normOX = s => { const v = String(s ?? '').trim().toUpperCase(); if(['O','○','◯','0','ㅇ'].includes(v)) return 'O'; if(['X','×','✕','ㅌ'].includes(v)) return 'X'; return v; };
 // 학번 5자리: 학년 1 + 반 2 + 번호 2 (예: 10215 = 1학년 2반 15번)
 const classOf = pid => /^\d{5}$/.test(pid) ? `${pid[0]}-${parseInt(pid.slice(1,3),10)}` : '기타';
@@ -673,6 +711,8 @@ async function hashPin(code, pid, pin){
   if(window.crypto && crypto.subtle){ const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s)); return [...new Uint8Array(buf)].map(b => b.toString(16).padStart(2,'0')).join(''); }
   let h = 2166136261; for(const ch of s){ h ^= ch.charCodeAt(0); h = Math.imul(h, 16777619) >>> 0; } return 'f' + h.toString(16);
 }
+// 인터넷이 끊기면 끝없이 기다리지 않고 알려 줘요
+const within = (p, ms = 12000) => { let t; return Promise.race([p, new Promise((_, no) => { t = setTimeout(() => { const e = new Error('인터넷 응답이 없어요'); e.code = 'timeout'; no(e); }, ms); })]).finally(() => clearTimeout(t)); };
 const denied = () => { const e = new Error('permission-denied'); e.code = 'permission-denied'; return e; };
 
 function LocalBackend(){
@@ -712,6 +752,8 @@ function LocalBackend(){
       put(k, {q, pid, a, uid, at:Date.now()}); },
     async countAnswers(c, q){ return keysWith(`gb:a:${c}:${q}:`).length; },
     async getAnswers(c, q){ return keysWith(`gb:a:${c}:${q}:`).map(get); },
+    async myRooms(){ return keysWith('gb:r:').map(k => ({code:k.slice(5), ...get(k)})); },
+    async wipe(c, step){ const ks = ['a','cm','p','k','t'].flatMap(x => keysWith(`gb:${x}:${c}:`)); ks.forEach(k => put(k, null)); put('gb:r:'+c, null); step && step(ks.length); return ks.length; },
   };
 }
 
@@ -779,7 +821,23 @@ async function FireBackend(cfg){
     onComments: (c, cb) => fs.onSnapshot(fs.collection(db, 'rooms', c, 'comments'), s => cb(s.docs.map(d => d.data())), e => console.warn(e)),
     submitAnswer: (c, q, pid, a) => fs.setDoc(R(c, 'answers', `${q}_${pid}`), {q, pid, a, uid, at:fs.serverTimestamp()}),
     async countAnswers(c, q){ const s = await fs.getCountFromServer(ansQ(c, q)); return s.data().count; },
-    async getAnswers(c, q){ const s = await fs.getDocs(ansQ(c, q)); return s.docs.map(d => d.data()); },
+    // 서버에서만 읽어요. 인터넷이 끊겼을 때 빈 목록을 받아 모두 '미제출'로 채점하는 일을 막아요.
+    async getAnswers(c, q){ const s = await fs.getDocsFromServer(ansQ(c, q)); return s.docs.map(d => d.data()); },
+    // 내가 만든 방 목록(새 규칙에서만 돼요)
+    async myRooms(){ const s = await fs.getDocsFromServer(fs.query(fs.collection(db, 'rooms'), fs.where('hostUid', '==', uid))); return s.docs.map(d => ({code:d.id, ...d.data()})); },
+    // 방 하나를 통째로 지우기. 방 문서는 맨 마지막에 지워서, 중간에 끊겨도 다시 누르면 이어서 지워져요.
+    async wipe(c, step){
+      let n = 0;
+      for(const name of ['answers', 'comments', 'players', 'keys', 'taken', 'sessions']){
+        for(;;){
+          const s = await fs.getDocsFromServer(fs.query(fs.collection(db, 'rooms', c, name), fs.limit(300)));
+          if(s.empty) break;
+          const b = fs.writeBatch(db); s.docs.forEach(d => b.delete(d.ref)); await b.commit();
+          n += s.size; step && step(n);
+        }
+      }
+      await fs.deleteDoc(R(c)); return n;
+    },
   };
 }
 
@@ -802,19 +860,37 @@ const SAMPLE = [
   {type:'short', text:'물의 화학식을 쓰시오.', choices:['','','',''], answer:'H2O', time:20, img:''},
 ];
 const blankQ = (type, time) => ({type, text:'', choices:['','','',''], answer: type==='ox' ? 'O' : '', time, img:''});
+/* 단답형 정답 칸 나누기: ;가 있으면 ;로만, 없으면 쉼표로 나눠요. 1,000이나 (1,2)의 쉼표, 3/4나 m/s의 /는 나누지 않아요. */
+function splitShort(ans){
+  const s = String(ans ?? '');
+  if(/[;；]/.test(s)) return s.split(/[;；]/).map(x => x.trim()).filter(Boolean);
+  const out = []; let cur = '', deep = 0;
+  for(let i = 0; i < s.length; i++){
+    const c = s[i], a = s[i-1] || '', rest = s.slice(i+1);
+    if(c === '(' || c === '（') deep++; if(c === ')' || c === '）') deep = Math.max(0, deep-1);
+    const comma = (c === ',' || c === '，' || c === '、') && !deep && !(/\d/.test(a) && /^\d{3}(?!\d)/.test(rest));
+    const slash = c === '/' && ((/\s/.test(a) && /^\s/.test(rest)) || (/[가-힣]/.test(a) && /^[가-힣]/.test(rest)));
+    if(comma || slash){ out.push(cur); cur = ''; } else cur += c;
+  }
+  return [...out, cur].map(x => x.trim()).filter(Boolean);
+}
 function acceptedSet(q){
-  const parts = String(q.answer ?? '').split(/[,，/]/).map(s => s.trim()).filter(Boolean);
+  if(q.type === 'short'){
+    const parts = splitShort(q.answer), keys = new Set(parts.map(norm).filter(Boolean));
+    // 6·25처럼 가운뎃점으로 적은 정답은 625도 인정
+    parts.forEach(p => { if(/\d\s*[·ㆍ・]\s*\d/.test(p)) keys.add(norm(p.replace(/(\d)\s*[·ㆍ・]\s*(?=\d)/g, '$1'))); });
+    return keys;
+  }
+  const parts = String(q.answer ?? '').split(/[,，/;；]/).map(s => s.trim()).filter(Boolean);
   if(q.type === 'mc') return new Set(parts.map(p => String(parseInt(p,10))).filter(p => p !== 'NaN'));
-  if(q.type === 'ox') return new Set(parts.map(normOX));
-  return new Set(parts.map(norm));
+  return new Set(parts.map(normOX));
 }
 const keyOf = (q, a) => q.type === 'short' ? norm(a) : q.type === 'ox' ? normOX(a) : String(a);
 function answerText(q, extra){
   const keys = [...acceptedSet(q), ...(extra||[])];
   if(q.type === 'mc') return [...new Set(keys)].map(k => `${k}번 ${q.choices[+k-1] || ''}`.trim()).join(' / ');
   if(q.type === 'ox') return [...new Set(keys)].join(' / ');
-  const shown = String(q.answer).split(/[,，/]/).map(s => s.trim()).filter(Boolean);
-  return shown.join(' / ');
+  return splitShort(q.answer).join(/\//.test(q.answer) ? '  또는  ' : ' / ');
 }
 function validateOne(q){
   if(!q.text.trim()) return '문제 내용이 비어 있어요.';
@@ -877,7 +953,37 @@ function hostSetupInit(){
   $('#btnPasteAdd').onclick = () => pasteImport();
   $('#xlsxImport').onchange = e => { const f = e.target.files[0]; if(f) importFile(f); e.target.value = ''; };
   $('#btnCreate').onclick = createRoom;
+  $('#btnRooms').onclick = () => loadRooms();
   renderQTable();
+}
+/* ---------- 지난 방 기록 지우기 ---------- */
+const OLD_RULES = 'Firestore 규칙이 예전 것이라 지울 수 없어요. ⓪의 [규칙 복사]로 새 규칙을 붙여 넣고 [게시]를 누른 뒤 다시 해 주세요.';
+const STATE_LABEL = {lobby:'입장 대기', question:'진행 중', closed:'진행 중', reveal:'진행 중', ended:'끝남', comments:'소감 받는 중', done:'끝남'};
+async function loadRooms(){
+  const msg = $('#roomsMsg'), box = $('#roomsList'); msg.textContent = '불러오는 중…'; box.innerHTML = '';
+  try{
+    await getBackend(); await B.init();
+    const list = (await within(B.myRooms())).sort((a, b) => (+b.createdAt || 0) - (+a.createdAt || 0));
+    msg.textContent = list.length ? `방 ${list.length}개` : '남아 있는 방이 없어요.';
+    for(const r of list){
+      const d = document.createElement('div'), t = document.createElement('span'), b = document.createElement('button');
+      t.textContent = `${r.createdAt ? new Date(+r.createdAt).toLocaleDateString('ko-KR') : ''} ${r.title || '골든벨'} (${r.code}) · ${STATE_LABEL[r.state] || ''}`;
+      b.className = 'btn danger'; b.textContent = '지우기'; b.onclick = async () => { if(await wipeRoom(r.code, x => b.textContent = x, r.title)){ d.remove(); msg.textContent = `방 ${box.children.length}개`; } else b.textContent = '다시 지우기'; };
+      d.append(t, b); box.append(d);
+    }
+  }catch(e){ console.error(e); msg.textContent = e.code === 'permission-denied' ? OLD_RULES : '불러오지 못했어요: ' + (e.code || e.message); }
+}
+async function wipeRoom(code, show, title){
+  if(!confirm(`${title || '골든벨'} (${code}) 방의 학번·답·소감을 모두 지울까요?\n지운 기록은 되돌릴 수 없어요.`)) return false;
+  show('지우는 중…');
+  try{
+    const n = await B.wipe(code, k => show(`${k}개 지움…`));
+    const s = JSON.parse(localStorage.getItem(HKEY) || 'null'); if(s && s.code === code){ localStorage.removeItem(HKEY); $('#resumePanel').style.display = 'none'; }
+    toast(`기록 ${n}개를 지웠어요.`, 4000); return true;
+  }catch(e){
+    console.error(e);
+    toast(e.code === 'permission-denied' ? OLD_RULES : e.code === 'resource-exhausted' ? '오늘 무료 한도를 다 썼어요. 내일 다시 눌러 주세요. 이어서 지워져요.' : '지우다가 멈췄어요. 다시 누르면 이어서 지워요. (' + (e.code || e.message) + ')', 8000); return false;
+  }
 }
 /* ---------- Firebase 연결(교사별) ---------- */
 const FB_HINT = {
@@ -910,6 +1016,14 @@ function fbSetup(){
   const cfg = window.FIREBASE_CONFIG;
   const badge = (cls, txt, sub) => { $('#modeBadge').className = 'modebadge ' + cls; $('#modeBadge').textContent = txt; $('#modeText').textContent = sub || ''; };
   const showForm = on => { $('#fbForm').style.display = on ? '' : 'none'; $('#fbRowOn').style.display = (!on && cfg) ? '' : 'none'; };
+  // 방을 만들 수 있는 계정을 적으면 규칙에 저절로 들어가요
+  const pre = $('#fbGuide pre'), rulesText = pre.textContent, LOCK = 'd().hostUid == request.auth.uid;';
+  const mails = $('#ruleMails'), putMails = () => {
+    const list = mails.value.split(/[\s,;]+/).map(m => m.trim().toLowerCase()).filter(m => /^[^\s@'"\\]+@[^\s@'"\\]+\.[^\s@'"\\]+$/.test(m));
+    pre.textContent = list.length ? rulesText.replace(LOCK, `${LOCK.slice(0, -1)}\n        && request.auth.token.email in [${list.map(m => `'${m}'`).join(', ')}];`) : rulesText;
+    localStorage.setItem('gb:rulemails:v1', mails.value);
+  };
+  mails.value = localStorage.getItem('gb:rulemails:v1') || ''; mails.oninput = putMails; putMails();
   $('#btnCopyRules').onclick = e => { e.preventDefault(); copyText($('#fbGuide pre').textContent, '규칙을 복사했어요. Firestore 규칙 탭에 붙여 넣고 [게시]를 누르세요.'); };
   $('#btnFbSave').onclick = () => {
     const c = window.GB_FB.parse($('#fbPaste').value);
@@ -1058,6 +1172,7 @@ async function importFile(file){
     showImport(parseRows(rows), '엑셀 파일');
   }catch(e){ console.error(e); toast(/\.xls$/i.test(file.name) ? '예전 엑셀(.xls)은 읽을 수 없어요. .xlsx로 저장해서 올려 주세요.' : '파일을 읽지 못했어요. 양식 파일(.xlsx)로 저장했는지 확인해 주세요.', 5000); }
 }
+const accHTML = q => { const a = splitShort(q.answer); return a.length ? `인정: ${a.map(x => `<b>${esc(x)}</b>`).join(' · ')}` : ''; };
 function renderQTable(){
   $('#qCount').textContent = H.quiz.length ? `· ${H.quiz.length}문제` : '';
   $('#qBody').innerHTML = H.quiz.map((q, i) => `
@@ -1066,7 +1181,7 @@ function renderQTable(){
       <td><select data-f="type">${Object.entries(TYPE_LABEL).map(([k,v]) => `<option value="${k}" ${q.type===k?'selected':''}>${v}</option>`).join('')}</select></td>
       <td><textarea data-f="text" placeholder="문제를 입력하세요">${esc(q.text)}</textarea></td>
       <td><div style="display:grid;grid-template-columns:1fr 1fr;gap:4px">${q.choices.map((c, j) => `<input data-f="c${j}" placeholder="${j+1}번 보기" value="${esc(c)}" ${q.type!=='mc'?'disabled':''}>`).join('')}</div></td>
-      <td>${q.type==='ox' ? `<select data-f="answer"><option ${normOX(q.answer)==='O'?'selected':''}>O</option><option ${normOX(q.answer)==='X'?'selected':''}>X</option></select>` : `<input data-f="answer" value="${esc(q.answer)}" placeholder="${q.type==='mc'?'예) 2':'예) 관성,관성의 법칙'}">`}</td>
+      <td>${q.type==='ox' ? `<select data-f="answer"><option ${normOX(q.answer)==='O'?'selected':''}>O</option><option ${normOX(q.answer)==='X'?'selected':''}>X</option></select>` : `<input data-f="answer" value="${esc(q.answer)}" placeholder="${q.type==='mc'?'예) 2':'예) 관성,관성의 법칙'}">${q.type==='short' ? `<div class="accs">${accHTML(q)}</div>` : ''}`}</td>
       <td><input data-f="time" type="number" min="5" max="180" value="${q.time}"></td>
       <td><input data-f="img" value="${esc(q.img)}" placeholder="https://..."></td>
       <td><label style="display:flex;gap:4px;align-items:center;font-size:.8rem;font-weight:800;color:#c4561d;white-space:nowrap"><input type="checkbox" data-f="revival" ${q.revival?'checked':''} style="width:auto">🔥 패자부활</label>${q.revival ? `<input data-f="maxRevive" type="number" min="1" value="${q.maxRevive||''}" placeholder="빈칸=모두" title="최대 부활 인원 (비우면 맞힌 학생 모두)" style="margin-top:4px">` : ''}</td>
@@ -1082,6 +1197,7 @@ $('#qBody').addEventListener('input', e => {
   else if(f === 'revival'){ q.revival = e.target.checked; if(!q.revival) q.maxRevive = null; renderQTable(); }
   else if(f === 'maxRevive') q.maxRevive = +e.target.value > 0 ? Math.floor(+e.target.value) : null;
   else q[f] = e.target.value;
+  if(f === 'answer' && q.type === 'short') tr.querySelector('.accs').innerHTML = accHTML(q);
   saveDraft();
 });
 $('#qBody').addEventListener('click', e => {
@@ -1123,9 +1239,11 @@ async function resumeSession(s){
     const room = await B.getRoom(s.code);
     if(!room) { toast('그 방을 찾을 수 없어요. 새로 만들어 주세요.'); localStorage.removeItem(HKEY); return; }
     Object.assign(H, {code:s.code, title:s.title, seatOrder:s.seatOrder || [], qAlive:s.qAlive ? new Set(s.qAlive) : null, okSet:s.okSet ? new Set(s.okSet) : null, quiz:s.quiz, opt:s.opt, phase:s.phase, i:s.i, roster:s.roster, elim:new Set(room.eliminated || s.elim), lastOut:room.lastOut || s.lastOut, extra:new Set(s.extra), startedAt:s.startedAt, voided:!!s.voided});
+    // 채점하던 중이면 답을 다시 모은 뒤에 채점 화면을 그려요(답 묶음은 저장하지 않으므로)
+    const again = H.phase === 'judging' || H.phase === 'closing'; if(again){ H.phase = 'closing'; H.closeFail = false; }
     openStage();
     if(H.phase === 'question'){ startTimer(H.startedAt + H.quiz[H.i].time*1000); }
-    if(H.phase === 'judging' || H.phase === 'closing'){ await judge(); }
+    if(again) await tryJudge();
     if(H.phase === 'reveal'){ const raw = await B.getAnswers(H.code, H.i); H.ansMap = new Map(raw.map(r => [r.pid, r.a])); renderStage(); }
   }catch(e){ console.error(e); toast('이어하기에 실패했어요: ' + (e.code || e.message), 5000); }
 }
@@ -1145,6 +1263,7 @@ function openStage(){
   $('#btnTidy').onclick = tidySeats;
   $('#btnList').onclick = showList;
   $('#btnEnd').onclick = () => { if(H.phase !== 'ended' && confirm('대회를 끝내고 최종 생존자를 발표할까요?')) endGame(); };
+  $('#btnWipe').onclick = async () => { const b = $('#btnWipe'); b.disabled = true; if(await wipeRoom(H.code, x => b.textContent = x, H.title)){ H.wiped = true; b.textContent = '모두 지웠어요'; } else { b.disabled = false; b.textContent = '이 방 기록 지우기'; } };
   $('#btnFull').onclick = () => document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen().catch(()=>{});
   $('#btnMin').onclick = () => { H.minimized = !H.minimized; $('#ctrl').classList.toggle('min', H.minimized); };
   document.addEventListener('keydown', e => { if(e.target.matches('input,textarea,select')) return; if(e.code === 'Space' || e.code === 'Enter'){ e.preventDefault(); if(!$('#btnMain').disabled) mainAction(); } });
@@ -1290,7 +1409,7 @@ function renderStage(){
       <div class="qtext pop">${esc(q.text)}</div>
       ${q.img ? `<img class="qimg" src="${esc(q.img)}" alt="">` : ''}
       ${qVisual(q)}`;
-    setMain(H.phase === 'closing' ? '마감 중…' : '마감하고 채점', H.phase === 'question');
+    setMain(H.phase === 'closing' ? (H.closeFail ? '다시 채점' : '마감 중…') : '마감하고 채점', H.phase === 'question' || H.closeFail);
     tickTimer();
     return;
   }
@@ -1344,7 +1463,7 @@ function renderStage(){
         <div class="seatwrap"><div class="cfield" id="cfield"></div></div>`;
     }
     $('#cCount').textContent = `${H.comments.size}명 참여${hidden ? ` · 가린 소감 ${hidden}개` : ''}${H.phase === 'done' ? ' · 마감' : ''}`;
-    if(H.phase === 'comments') setMain('소감 마감', true); else { setMain('끝', false); $('#btnMain').classList.add('hidden'); }
+    if(H.phase === 'comments') setMain('소감 마감', true); else { setMain('끝', false); $('#btnMain').classList.add('hidden'); $('#btnWipe').classList.remove('hidden'); }
     startBubbles();
   }
 }
@@ -1376,6 +1495,7 @@ async function mainAction(){
   try{
     if(H.phase === 'lobby') await startGame();
     else if(H.phase === 'question') await closeNow(true);
+    else if(H.phase === 'closing'){ H.closeFail = false; renderStage(); await tryJudge(); }
     else if(H.phase === 'judging') await reveal();
     else if(H.phase === 'reveal'){ if(aliveList().length === 0 || H.i >= H.quiz.length-1) await endGame(); else await goQuestion(H.i+1); }
     else if(H.phase === 'ended') await openComments();
@@ -1398,8 +1518,10 @@ async function goQuestion(i){
   H.revN = 0; H.i = i; H.phase = 'question'; H.extra = new Set(); H.groups = null; H.submitted = 0; H.voided = false; H.lastOut = [];
   const q = H.quiz[i];
   H.startedAt = Date.now();
+  const slow = setTimeout(() => toast('인터넷이 느려서 학생에게 문제를 보내는 중이에요…', 8000), 4000);
   // qStart: 서버 시각(규칙이 마감을 판정), roster: 시작할 때 명단(명단 밖 학생은 관전)
-  await B.updateRoom(H.code, {state:'question', qIndex:i, total:H.quiz.length, q:publicQ(q), duration:Math.round(q.time), startedAt:H.startedAt, qStart:B.ts(), roster:H.roster, answerText:null, lastOut:[], revived:[], voided:false, eliminated:[...H.elim], alive:aliveList().length});
+  await B.updateRoom(H.code, {state:'question', qIndex:i, total:H.quiz.length, q:publicQ(q), duration:Math.round(q.time), startedAt:H.startedAt, qStart:B.ts(), roster:H.roster, answerText:null, lastOut:[], revived:[], voided:false, eliminated:[...H.elim], alive:aliveList().length}).finally(() => clearTimeout(slow));
+  if(Date.now() - H.startedAt > 1500) H.startedAt = Date.now();
   saveSession(); renderStage(); sfx.reveal();
   startTimer(H.startedAt + q.time*1000);
 }
@@ -1426,22 +1548,30 @@ function tickTimer(){
 }
 async function closeNow(manual){
   if(H.phase !== 'question') return;
-  H.phase = 'closing'; clearInterval(H.timer); clearInterval(H.poll);
+  H.phase = 'closing'; H.closeFail = false; clearInterval(H.timer); clearInterval(H.poll);
   renderStage();
-  if(manual){ await B.updateRoom(H.code, {state:'closed'}); await sleep(1500); }
+  if(manual){ try{ await within(B.updateRoom(H.code, {state:'closed'}), 6000); }catch(e){ console.warn(e); } await sleep(1500); }
   else await sleep(2500);  // 늦게 도착하는 답 기다리기
-  await judge();
+  await tryJudge();
+}
+// 인터넷이 잠깐 끊겨도 '마감 중…'에서 멈추지 않게: 세 번까지 저절로 다시 모으고, 안 되면 [다시 채점] 단추를 보여 줘요.
+async function tryJudge(){
+  for(let k = 0; k < 3; k++){
+    try{ await judge(); return; }
+    catch(e){ console.warn(e); if(H.phase !== 'closing') throw e; if(k < 2) await sleep(1000*(k+1)); }
+  }
+  H.closeFail = true; renderStage(); toast('답을 모으지 못했어요. 인터넷을 확인하고 [다시 채점]을 눌러 주세요. 학생이 낸 답은 그대로 있어요.', 8000);
 }
 // 답 모으기. 규칙이 '본인 학번·명단 안·마감 전'만 받아 주므로 기기(uid)가 바뀌어도 그 학번의 답으로 인정해요.
 async function loadAnswers(){
-  const raw = await B.getAnswers(H.code, H.i);
+  const raw = await within(B.getAnswers(H.code, H.i));
   const alive = new Set(candList());
   H.ansMap = new Map(); H.ansAt = new Map(); H.rawN = raw.length;
   for(const r of raw){ if(!alive.has(r.pid)) continue; H.ansMap.set(r.pid, r.a); H.ansAt.set(r.pid, r.at && r.at.toMillis ? r.at.toMillis() : (+r.at || 0)); }
 }
 // 정답 공개 직전: 채점 화면 뒤에 도착한 답이 있으면 다시 모아요(개수 확인은 읽기 1건).
 async function refreshAnswers(){
-  try{ if(await B.countAnswers(H.code, H.i) !== H.rawN){ await loadAnswers(); buildGroups(); } }catch(e){ console.warn(e); }
+  try{ if(await within(B.countAnswers(H.code, H.i), 5000) !== H.rawN){ await loadAnswers(); buildGroups(); } }catch(e){ console.warn(e); }
 }
 async function judge(){
   const alive = new Set(candList());
@@ -1471,6 +1601,8 @@ function toggleAccept(k){
   H.extra.has(k) ? H.extra.delete(k) : H.extra.add(k);
   saveSession(); buildGroups(); renderStage();
 }
+// 방 상태 보내기. 인터넷이 느리면 TV는 먼저 넘어가고, 연결되면 저절로 전송돼요.
+async function send(p){ try{ await within(B.updateRoom(H.code, p), 6000); }catch(e){ if(e.code !== 'timeout') throw e; toast('인터넷이 느려요. 연결되면 학생 화면에도 나와요.', 6000); } }
 async function reveal(){
   await refreshAnswers();
   if(isRev()) return revealRevival();
@@ -1482,7 +1614,7 @@ async function reveal(){
   out.forEach(p => H.elim.add(p));
   H.okSet = okPids; H.lastOut = out; H.phase = 'reveal';
   const q = H.quiz[H.i];
-  await B.updateRoom(H.code, {state:'reveal', answerText:answerText(q, H.extra), correctKeys:[...acceptedSet(q), ...H.extra], eliminated:[...H.elim], lastOut:out, voided:H.voided, alive:aliveList().length, revived:[]});
+  await send({state:'reveal', answerText:answerText(q, H.extra), correctKeys:[...acceptedSet(q), ...H.extra], eliminated:[...H.elim], lastOut:out, voided:H.voided, alive:aliveList().length, revived:[]});
   saveSession(); renderStage(); sfx.fanfare(); if(out.length) setTimeout(sfx.wrong, 900);
 }
 function toBack(rev, keepBoards){ H.revN = (H.revN || 0) + rev.length; const s = new Set(rev); const base = (H.seatOrder && H.seatOrder.length ? H.seatOrder : H.roster); H.seatOrder = base.filter(p => !s.has(p)).concat(H.roster.filter(p => s.has(p))); if(H.qAlive && !keepBoards) rev.forEach(p => H.qAlive.delete(p)); }
@@ -1495,19 +1627,19 @@ async function revealRevival(){
   rev.forEach(p => H.elim.delete(p));
   H.revN = 0; toBack(rev, true);
   H.lastOut = []; H.voided = false; H.phase = 'reveal';
-  await B.updateRoom(H.code, {state:'reveal', answerText:answerText(q, H.extra), correctKeys:[...acceptedSet(q), ...H.extra], eliminated:[...H.elim], lastOut:[], voided:false, alive:aliveList().length, revived:rev, revOk:ok.length});
+  await send({state:'reveal', answerText:answerText(q, H.extra), correctKeys:[...acceptedSet(q), ...H.extra], eliminated:[...H.elim], lastOut:[], voided:false, alive:aliveList().length, revived:rev, revOk:ok.length});
   saveSession(); renderStage(); sfx.fanfare();
 }
 async function reviveLast(){
   if(!H.lastOut.length || !confirm(`직전 문제에서 탈락한 ${H.lastOut.length}명을 부활시킬까요?`)) return;
   const rev = H.lastOut; rev.forEach(p => H.elim.delete(p)); H.lastOut = []; toBack(rev);
-  await B.updateRoom(H.code, {eliminated:[...H.elim], lastOut:[], revived:rev, alive:aliveList().length});
+  await send({eliminated:[...H.elim], lastOut:[], revived:rev, alive:aliveList().length});
   saveSession(); renderStage(); toast(`${rev.length}명 부활!`);
 }
 async function reviveAll(){
   if(!H.elim.size || !confirm(`탈락한 ${H.elim.size}명을 모두 부활시킬까요? (패자부활전)`)) return;
   const rev = [...H.elim]; H.elim = new Set(); H.lastOut = []; toBack(rev);
-  await B.updateRoom(H.code, {eliminated:[], lastOut:[], revived:rev, alive:aliveList().length});
+  await send({eliminated:[], lastOut:[], revived:rev, alive:aliveList().length});
   saveSession(); renderStage(); toast(`전원 부활! ${rev.length}명`);
 }
 async function openComments(){
@@ -1555,7 +1687,7 @@ async function endGame(){
   clearInterval(H.timer); clearInterval(H.poll);
   H.phase = 'ended';
   const alive = aliveList();
-  await B.updateRoom(H.code, {state:'ended', winners:alive.map(p => ({pid:p})), eliminated:[...H.elim], alive:alive.length});
+  await send({state:'ended', winners:alive.map(p => ({pid:p})), eliminated:[...H.elim], alive:alive.length});
   saveSession(); renderStage(); if(alive.length) sfx.bell();
 }
 function showList(){
@@ -1565,7 +1697,7 @@ function showList(){
   if(H.phase === 'judging' && H.quiz[H.i].type === 'short') extraHTML = `<h3 style="margin-top:16px">이번 문제 답 전체</h3><div class="mlist">${H.groups.map(g => `<div>${esc(g.label)} — ${g.pids.length}명 ${g.ok ? '✅' : ''}</div>`).join('')}</div>`;
   const draw = (f = '') => {
     const list = [...pool].sort().filter(p => !f || p.includes(f) || nameOf(p).includes(f));
-    m.querySelector('#mlist').innerHTML = list.map(p => `<div class="${H.elim.has(p) ? 'x' : ''}"><span>${p}</span><span class="mact"><button data-rp="${p}">비밀번호 초기화</button></span></div>`).join('') || '<p class="small">해당 학생이 없어요.</p>';
+    m.querySelector('#mlist').innerHTML = list.map(p => `<div class="${H.elim.has(p) ? 'x' : ''}"><span>${esc(p)}</span><span class="mact"><button data-rp="${esc(p)}">비밀번호 초기화</button></span></div>`).join('') || '<p class="small">해당 학생이 없어요.</p>';
   };
   m.innerHTML = `<div class="box"><h3>참가자 ${pool.length}명 · 생존 ${pool.filter(p => !H.elim.has(p)).length}명</h3>
     <input id="mfind" placeholder="학번으로 찾기" style="width:100%;padding:10px;border:1.5px solid #d6dbea;border-radius:10px;font-size:1rem;margin-bottom:10px">
@@ -1748,8 +1880,8 @@ function stuMe(r){
 }
 function stuRender(){
   const r = S.room, body = $('#sBody');
+  if(!r){ S.kicked = false; $('#sMe').innerHTML = ''; body.innerHTML = `<div class="notice">대회가 끝나서 방이 닫혔어요. 수고했어요!</div>`; return; }  // 선생님이 방 기록을 지우면 여기로 와요
   if(S.kicked) return;
-  if(!r){ body.innerHTML = `<div class="notice">방이 닫혔어요.</div>`; return; }
   $('#sTitle').textContent = r.title || '2026 도전! 골든벨';
   const sig = [r.state, r.qIndex, (r.eliminated||[]).length, (r.revived||[]).length, r.voided].join('|');
   stuMe(r);
